@@ -21,14 +21,12 @@ Variables de entorno (opcionales, Configuration > Environment variables):
 import base64
 import json
 import os
-import re
 import time
 import urllib.error
 import urllib.request
 from decimal import Decimal
 
 import boto3
-from boto3.dynamodb.conditions import Attr
 
 tabla = boto3.resource("dynamodb").Table(os.environ.get("TABLA", "equipos"))
 
@@ -40,7 +38,7 @@ TTL_SEG = int(os.environ.get("TTL_SEG", "3600"))
 BUSCAR_FABRICANTE = os.environ.get("BUSCAR_FABRICANTE", "1") == "1"
 
 # Cambia este texto cada vez que despliegues, para confirmar qué versión corre
-VERSION = "2026-11-18-tipos"
+VERSION = "2026-11-18-redes"
 
 # Campos internos que no se mandan a la web
 OCULTOS = {"expira"}
@@ -112,44 +110,12 @@ def normalizar_mac(mac):
     return mac or None
 
 
-PREFIJO_FAB = "fab:"      # los fabricantes ya consultados se guardan en la tabla
-_cache_cargado = False
-
-
-def cargar_fabricantes():
-    """Lee de DynamoDB los fabricantes consultados antes (una vez por arranque)."""
-    global _cache_cargado
-    if _cache_cargado:
-        return
-    _cache_cargado = True
-    try:
-        kw = {"FilterExpression": Attr("ip").begins_with(PREFIJO_FAB)}
-        resp = tabla.scan(**kw)
-        while True:
-            for it in resp["Items"]:
-                _fabricantes[it["ip"][len(PREFIJO_FAB):]] = it.get("nombre") or None
-            if "LastEvaluatedKey" not in resp:
-                break
-            resp = tabla.scan(ExclusiveStartKey=resp["LastEvaluatedKey"], **kw)
-    except Exception as err:
-        print("No pude leer fabricantes:", repr(err))
-
-
-def recordar_fabricante(pref, nombre):
-    _fabricantes[pref] = nombre
-    try:
-        tabla.put_item(Item={"ip": PREFIJO_FAB + pref, "nombre": nombre or ""})
-    except Exception as err:
-        print("No pude guardar fabricante:", repr(err))
-
-
 def fabricante(mac):
     """Busca el fabricante por los 3 primeros bytes de la MAC (macvendors.com)."""
     global _consultas
     if not BUSCAR_FABRICANTE or not mac or mac_aleatoria(mac):
         return None
     pref = mac[:8]
-    cargar_fabricantes()
     if pref in _fabricantes:
         return _fabricantes[pref]
     if _consultas >= 1:          # macvendors permite ~1 consulta por segundo:
@@ -159,10 +125,10 @@ def fabricante(mac):
         with urllib.request.urlopen("https://api.macvendors.com/" + pref, timeout=2) as r:
             texto = r.read().decode().split(",")[0]
             palabras = [w for w in texto.split() if w.lower() not in PALABRAS_SOBRAN]
-            recordar_fabricante(pref, " ".join(palabras[:2]) or None)   # "HUAWEI TECHNOLOGIES CO.,LTD" -> "HUAWEI"
+            _fabricantes[pref] = " ".join(palabras[:2]) or None    # "HUAWEI TECHNOLOGIES CO.,LTD" -> "HUAWEI"
     except urllib.error.HTTPError as err:
         if err.code == 404:
-            recordar_fabricante(pref, None)    # no existe: no volver a preguntar
+            _fabricantes[pref] = None          # no existe: no volver a preguntar
     except Exception:
         pass                                   # error temporal: se reintenta en otro envío
     return _fabricantes.get(pref)
@@ -194,72 +160,6 @@ def preparar_red(r, t):
     if "rssi" in item:
         item["distancia"] = Decimal(str(distancia_por_rssi(item["rssi"])))
     return item
-# Pistas para reconocer el tipo por el nombre del equipo o por su fabricante.
-# Se revisan en este orden; la primera que coincide decide.
-REGLAS_TIPO = [
-    ("TV",        r"webos|smart.?tv|bravia|roku|chromecast|fire.?tv|android.?tv|google.?tv|"
-                  r"tizen|vidaa|hisense|tcl|\btv\b|tv$"),
-    ("Impresora", r"canon|epson|brother|seiko|laserjet|deskjet|officejet|printer|impresora|"
-                  r"hewlett|\bhp\b|xerox|ricoh|kyocera|lexmark"),
-    ("Router",    r"liwifi|tp-?link|tenda|mercusys|netgear|ubiquiti|mikrotik|d-?link|"
-                  r"repeater|extender|repetidor|router|mesh"),
-    ("Consola",   r"playstation|\bps[45]\b|xbox|nintendo|switch"),
-    ("IoT",       r"espressif|tuya|shelly|sonoff|itead|broadlink|lg innotek|amazon|echo|"
-                  r"alexa|nest|google home|ring|wyze|ezviz|hikvision|dahua|imou|raspberry"),
-    ("Laptop",    r"laptop|notebook|desktop|macbook|thinkpad|ideapad|vivobook|\bpc\b|"
-                  r"intel|liteon|azurewave|hon hai|realtek"),
-    ("Móvil",     r"android|iphone|ipad|galaxy|redmi|poco|infinix|tecno|itel|pixel|oppo|"
-                  r"vivo|realme|honor|moto|oneplus"),
-]
-
-NOMBRE_POR_TIPO = {"TV": "Televisor", "Impresora": "Impresora", "Router": "Repetidor WiFi",
-                   "Consola": "Consola", "IoT": "Dispositivo inteligente", "Laptop": "Computadora",
-                   "Móvil": "Celular"}
-
-
-def tipo_por_pistas(nombre, modelo):
-    texto = f"{nombre or ''} {modelo or ''}".lower()
-    for tipo, patron in REGLAS_TIPO:
-        if re.search(patron, texto):
-            return tipo
-    return None
-
-
-def nombre_feo(n):
-    """Nombres automáticos sin sentido, p. ej. 'cA5CF3000000' (impresoras Canon)."""
-    n = str(n or "")
-    return bool(re.fullmatch(r"[a-zA-Z]?[0-9A-Fa-f]{8,}", n))
-
-
-def clasificar(e):
-    """Deja cada equipo con un tipo y un nombre entendibles (sin 'Desconocido')."""
-    mac, nombre, modelo = e.get("mac"), e.get("nombre"), e.get("modelo")
-    if nombre_feo(nombre):
-        nombre = None
-
-    tipo = e.get("tipo")
-    if tipo not in ("Router", "Laptop", "IoT") or not tipo:       # lo que el ESP32 ya sabe se respeta
-        tipo = tipo_por_pistas(nombre, modelo) or tipo
-    if not tipo and mac_aleatoria(mac):
-        tipo = "Móvil"                     # MAC privada: casi siempre celular o tablet
-
-    if not nombre:
-        if mac_aleatoria(mac):
-            nombre = "Celular (MAC privada)"
-        elif tipo and modelo:
-            nombre = f"{NOMBRE_POR_TIPO.get(tipo, tipo)} {modelo}"      # "Impresora Canon"
-        elif modelo:
-            nombre = modelo                                            # al menos la marca
-        elif tipo in NOMBRE_POR_TIPO:
-            nombre = NOMBRE_POR_TIPO[tipo]
-        else:
-            nombre = "Equipo sin identificar"
-
-    e["tipo"] = tipo or "Otro"
-    e["nombre"] = nombre
-    return e
-
-
 def preparar(e, t):
     """Limpia un equipo recibido del ESP32 antes de guardarlo."""
     if not isinstance(e, dict) or not e.get("ip"):
@@ -278,18 +178,17 @@ def preparar(e, t):
     if "distancia" not in e and "rssi" in e:
         e["distancia"] = Decimal(str(distancia_por_rssi(e["rssi"])))
 
+    if not e.get("tipo") and mac_aleatoria(e.get("mac")):
+        e["tipo"] = "Móvil"                # MAC privada: casi siempre celular o tablet
+
     if not e.get("modelo"):
         f = fabricante(e.get("mac"))
         if f:
             e["modelo"] = f
-
-    # Los nombres de CONOCIDOS siempre ganan; el resto se clasifica por pistas
-    if e.get("mac") in CONOCIDOS:
-        e.setdefault("tipo", tipo_por_pistas(e["nombre"], e.get("modelo")))
-        if not e.get("tipo"):
-            e.pop("tipo", None)
-        return e
-    return clasificar(e)
+    # Sin nombre, mejor mostrar la marca ("Samsung") que "Desconocido"
+    if not e.get("nombre") and e.get("modelo") and e.get("tipo") != "Router":
+        e["nombre"] = e["modelo"]
+    return e
 
 
 def guardar(event):
@@ -351,8 +250,6 @@ def listar(debug=False, solo_redes=False):
     for e in items:
         ts = a_ms(e.get("timestamp", 0))
         if ts < desde or not e.get("ip"):
-            continue
-        if str(e["ip"]).startswith(PREFIJO_FAB):   # fabricantes guardados: no se muestran
             continue
         if es_red(e) != solo_redes:          # equipos y redes van por separado
             continue
