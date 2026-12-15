@@ -1,0 +1,75 @@
+{
+  "seed": 2026,
+  "practice2": {
+    "method": "k-NN, k=3, one feature: temperature_C",
+    "n_total": 6000,
+    "n_train": 4000,
+    "n_test": 1000,
+    "thresholds_C": {
+      "baja": "T < 18",
+      "normal": "18 <= T < 28",
+      "alta": "T >= 28"
+    },
+    "accuracy": 0.9991666666666666,
+    "confusion_matrix": [
+      [
+        443,
+        0,
+        0
+      ],
+      [
+        0,
+        353,
+        0
+      ],
+      [
+        0,
+        1,
+        403
+      ]
+    ],
+    "data": "synthetic uniform 5 to 40 C"
+  },
+  "practice3": {
+    "method": "MLP 3-12-4, tanh/softmax, Adam",
+    "n_total": 5000,
+    "n_train": 4000,
+    "n_test": 1000,
+    "classes": [
+      "AVANZAR",
+      "GIRAR_IZQUIERDA",
+      "GIRAR_DERECHA",
+      "DETENERSE"
+    ],
+    "feature": "synthetic camera scene reduced to three lane occupancy fractions",
+    "epochs": 180,
+    "accuracy": 0.949,
+    "confusion_matrix": [
+      [
+        470,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        266,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        125,
+        0
+      ],
+      [
+        6,
+        2,
+        43,
+        88
+      ]
+    ],
+    "data": "procedural synthetic images; not captured by camera"
+  }
+}
