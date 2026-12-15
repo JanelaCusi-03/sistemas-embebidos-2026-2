@@ -1,0 +1,135 @@
+\documentclass[12pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[spanish,es-nodecimaldot]{babel}
+\usepackage{geometry}
+\geometry{margin=2.5cm}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\hypersetup{colorlinks=true,linkcolor=blue,urlcolor=blue}
+\title{Contador de personas mediante análisis de Wi-Fi CSI}
+\author{Estudiante: \rule{7cm}{0.4pt}\\Curso: Sistemas Embebidos}
+\date{15 de diciembre de 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Este informe presenta un prototipo de conteo de cruces de personas basado en las variaciones de la información del estado del canal (CSI) de una señal Wi-Fi. El sistema utiliza un ESP8266 como punto de acceso emisor y un ESP32-C3 como receptor y procesador. El receptor calcula cambios en las subportadoras CSI, calibra el ambiente, aplica umbrales con histéresis y publica el conteo en una página web local. La implementación es autónoma respecto al router de casa porque el emisor crea su propia red. El acceso desde redes externas no está implementado: requiere conectividad a internet y un servicio remoto.
+\end{abstract}
+
+\tableofcontents
+\newpage
+
+\section{Introducción}
+El conteo de personas puede realizarse analizando cómo un cuerpo altera una señal de radio que se propaga entre dos dispositivos. En este proyecto, el emisor mantiene una red Wi-Fi local y el receptor obtiene información CSI de los paquetes recibidos. El objetivo de esta adaptación es contar cruces y mostrar el estado del detector desde una interfaz web local.
+
+La propuesta compartida como referencia plantea un radar Wi-Fi CSI con dos placas. Los sketches disponibles implementan la misma idea general, con una diferencia de hardware: el emisor programado es un ESP8266 y el receptor es un ESP32-C3.
+
+\section{Objetivos}
+\subsection{Objetivo general}
+Implementar un prototipo que detecte cruces mediante variaciones CSI entre un emisor Wi-Fi y un receptor, y presente el conteo en una interfaz local.
+
+\subsection{Objetivos específicos}
+\begin{itemize}
+  \item Configurar el ESP8266 como punto de acceso y fuente de paquetes Wi-Fi.
+  \item Capturar CSI en el ESP32-C3 y calcular una métrica de variación de la señal.
+  \item Calibrar el entorno y detectar eventos con umbrales e histéresis.
+  \item Mostrar el conteo y controles básicos en una página web servida por el receptor.
+  \item Identificar qué se necesita para extender la consulta a través de internet.
+\end{itemize}
+
+\section{Materiales y arquitectura}
+\begin{itemize}
+  \item Una placa ESP8266 para el emisor.
+  \item Una placa ESP32-C3 para el receptor y servidor web.
+  \item Computadora con Arduino IDE y el paquete de placas compatible.
+  \item Fuente USB para alimentar las placas durante el uso.
+  \item Celular con navegador para consultar la interfaz en la red local.
+\end{itemize}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+  node distance=1.2cm and 1.6cm,
+  box/.style={draw,rounded corners,align=center,minimum width=3.4cm,minimum height=1.25cm,fill=blue!7},
+  arrow/.style={-{Latex[length=3mm]},thick}
+]
+\node[box] (tx) {Emisor\\ESP8266 en modo AP\\UDP periódico};
+\node[box,right=of tx] (rx) {Receptor\\ESP32-C3\\captura CSI y cuenta};
+\node[box,below=of rx] (web) {Servidor web local\\IP del receptor};
+\node[box,left=of web] (phone) {Celular\\navegador en red local};
+\draw[arrow] (tx) -- node[above,align=center]{Paquetes Wi-Fi\\que atraviesan el área} (rx);
+\draw[arrow] (rx) -- node[right,align=left]{Conteo y estado} (web);
+\draw[arrow] (web) -- node[below,align=center]{HTTP local} (phone);
+\end{tikzpicture}
+\caption{Arquitectura local del prototipo. La red del emisor permite la comunicación entre placas y el acceso local del celular; no equivale a una conexión a internet.}
+\label{fig:arquitectura}
+\end{figure}
+
+\section{Fundamento teórico}
+CSI (\textit{Channel State Information}) describe características del canal de radio para distintas subportadoras. En presencia de una persona, la absorción, reflexión y dispersión pueden modificar esas características. El receptor obtiene valores complejos por subportadora y puede estimar su amplitud mediante:
+\[
+A_i = \sqrt{I_i^2 + Q_i^2},
+\]
+donde $I_i$ y $Q_i$ representan las componentes del valor CSI. El sketch del receptor normaliza amplitudes, compara la forma de la señal con el paquete anterior y suaviza la variación. Una calibración inicial estima el nivel de ambiente vacío.
+
+\section{Metodología e implementación}
+\subsection{Emisor}
+El programa \texttt{count\_emisor\_esp8266.ino} configura el ESP8266 en modo punto de acceso, fija el canal y la tasa de transmisión, y envía paquetes UDP cada 20 ms cuando detecta al receptor. La red se crea directamente desde la placa, por lo que no depende del router de la vivienda.
+
+\subsection{Receptor}
+El programa \texttt{count\_receptor\_esp32c3.ino} se conecta al punto de acceso del emisor, obtiene su BSSID, habilita la captura CSI y procesa paquetes provenientes del emisor. El algoritmo:
+\begin{enumerate}
+  \item Calcula la amplitud de las subportadoras válidas.
+  \item Normaliza las amplitudes y obtiene una diferencia promedio respecto al paquete previo.
+  \item Suaviza la métrica y realiza una calibración con 300 muestras.
+  \item Aplica umbral alto y bajo (histéresis), duración mínima y tiempo de calma para registrar el cruce.
+\end{enumerate}
+El receptor inicia un servidor HTTP con una página que presenta el conteo y permite reiniciar, recalibrar y ajustar sensibilidad. La dirección IP se informa por el Monitor Serie.
+
+\subsection{Preparación de credenciales}
+Los sketches incluidos en el repositorio llevan marcadores en lugar de la contraseña original. Antes de programar las placas, se debe establecer el mismo nombre de red y clave en ambos archivos. No se deben publicar credenciales reales en el repositorio.
+
+\section{Resultados y estado del prototipo}
+El análisis del código confirma que están implementados el punto de acceso local, la recepción CSI, el algoritmo de conteo y el servidor web local. La revisión de código no constituye una prueba física: no se midieron precisión, tasa de falsos positivos, alcance ni comportamiento sostenido. Esos resultados deben registrarse luego de ensayos en el lugar definitivo.
+
+\section{Alcance y limitaciones}
+\begin{itemize}
+  \item La interfaz web es accesible desde dispositivos dentro de la red local del emisor; para usarla se debe conocer la IP que muestra el receptor.
+  \item El punto de acceso creado por el ESP8266 no proporciona internet por sí solo.
+  \item Para ver el conteo desde otra red hay que enviar datos a un servicio IoT en la nube y crear un panel remoto.
+  \item El receptor está asociado al AP del emisor para CSI. La conexión simultánea a internet debe diseñarse y probarse para no interrumpir la medición.
+  \item El umbral depende del lugar, distancia y movimiento; requiere pruebas de calibración.
+  \item La página local incluye controles sin autenticación, así que cualquier cliente con acceso a la red puede operar esos controles.
+  \item El hardware difiere de la propuesta inicial de dos ESP32: se usa ESP8266 como emisor y ESP32-C3 como receptor.
+\end{itemize}
+
+\section{Conclusiones}
+El montaje y los programas constituyen un prototipo local coherente con el objetivo de explorar el conteo mediante variaciones CSI. La red propia del emisor evita depender del Wi-Fi de casa o del campus para la comunicación entre las placas. La página del receptor puede consultarse localmente desde un celular conectado a esa red.
+
+El acceso desde cualquier lugar todavía no está implementado. Para incorporarlo se necesita una arquitectura de salida a internet, un servicio remoto y una interfaz de consulta; después se debe comprobar que la conexión no afecte la captura CSI. La precisión del conteo también debe medirse con pruebas repetidas antes de presentarla como resultado validado.
+
+\section{Trabajo futuro}
+\begin{enumerate}
+  \item Validar el conteo con cruces controlados y una tabla de aciertos, omisiones y falsos positivos.
+  \item Documentar la distancia entre placas, canal, ubicación y sensibilidad usada.
+  \item Añadir publicación del conteo por MQTT o HTTP a una plataforma IoT.
+  \item Diseñar un panel remoto y protegerlo con autenticación.
+  \item Evaluar la conexión a internet mediante Wi-Fi autorizado o un punto de acceso móvil sin perder el enlace CSI.
+\end{enumerate}
+
+\section{Referencias}
+\begin{itemize}
+  \item Sketch del emisor: \texttt{count/count.ino}, proporcionado para el análisis.
+  \item Sketch del receptor: \texttt{count1/count1.ino}, proporcionado para el análisis.
+  \item Conversación de referencia del proyecto: \url{https://share.gemini.google/MINSqrxeP5gu}.
+\end{itemize}
+
+\end{document}
