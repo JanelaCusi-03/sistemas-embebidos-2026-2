@@ -28,10 +28,10 @@
 #include "lwip/tcpip.h"
 
 // ------------------------------------------------------------ CONFIGURA AQUÍ
-const char* WIFI_SSID  = "NOMBRE_DE_TU_WIFI";
-const char* WIFI_PASS  = "CLAVE_DE_TU_WIFI";
-const char* LAMBDA_URL = "https://XXXXXXXX.lambda-url.us-east-2.on.aws/";
-const char* TOKEN      = "";      // igual a la variable TOKEN de la Lambda ("" si no la usas)
+const char* WIFI_SSID  = "YOUR_WIFI_SSID";
+const char* WIFI_PASS  = "YOUR_WIFI_PASSWORD";
+const char* LAMBDA_URL = "YOUR_LAMBDA_FUNCTION_URL";
+const char* TOKEN      = "YOUR_LAMBDA_TOKEN";
 
 const uint32_t CICLO_MS       = 20000;  // cada cuánto se envía (menor a los 40 s del index)
 const int      LOTE           = 8;      // IPs por lote (la tabla ARP del ESP32 es pequeña)
@@ -465,3 +465,4 @@ void loop() {
   }
   delay(50);
 }
+
